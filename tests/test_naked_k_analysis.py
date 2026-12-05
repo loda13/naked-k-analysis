@@ -50,7 +50,7 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(reports[0].trend['direction'], 'up')
             self.assertTrue(journal.read_text().startswith(original))
             saved = json.loads(journal.read_text().splitlines()[-1])
-            self.assertEqual(saved['schema_version'], 'bige-dual-ma-v1')
+            self.assertEqual(saved['schema_version'], 'bige-dual-ma-v2')
             self.assertEqual(saved['signal_state'], reports[0].signal_state)
             self.assertEqual(saved['trend'], reports[0].trend)
             events = [json.loads(x)['event_type'] for x in audit.read_text().splitlines()]
@@ -83,8 +83,8 @@ class AnalysisTests(unittest.TestCase):
             with patch('sys.argv', args), redirect_stdout(output):
                 self.assertEqual(a.main(), 0)
             payload = json.loads(output.getvalue())
-            self.assertEqual(payload['items'][0]['schema_version'], 'bige-dual-ma-v1')
-            self.assertEqual(payload['schema_version'], 'bige-dual-ma-v1')
+            self.assertEqual(payload['items'][0]['schema_version'], 'bige-dual-ma-v2')
+            self.assertEqual(payload['schema_version'], 'bige-dual-ma-v2')
             self.assertEqual(Path(d + '/r.md').read_text(), payload['report'])
         errors = io.StringIO()
         with patch('sys.argv', ['naked_k_analysis.py', 'TEST', '--llm']), redirect_stderr(errors):
@@ -117,7 +117,7 @@ class AnalysisTests(unittest.TestCase):
                 row = json.loads(journal.read_text())
                 self.assertEqual(row['trend'], report.trend)
                 events = [json.loads(x) for x in audit.read_text().splitlines()]
-                self.assertEqual(events[0]['payload']['schema_version'], 'bige-dual-ma-v1')
+                self.assertEqual(events[0]['payload']['schema_version'], 'bige-dual-ma-v2')
                 planned = next(e['payload'] for e in events if e['event_type'] == 'plan_generated')
                 self.assertEqual(planned['history_mode'], 'full')
                 self.assertEqual(planned['daily_rows'], 127)

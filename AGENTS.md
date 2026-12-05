@@ -4,7 +4,9 @@ The user approved a transition from naked-candlestick-only analysis to daily swi
 
 On 2026-09-29 the user requested broad technical-indicator and price-pattern coverage in a text-only report for their own judgment. No charts. This observation layer remains advisory and separately versioned; it never changes trade actions or risk budgets.
 
-On 2026-10-17 the user requested the YouTube 以太坊教授幣哥 dual-MA system as the sole trade-decision path and confirmed stock daily bars. Current rule version is `bige-dual-ma-v1`; source mapping, engineering assumptions and migration are in `docs/dual-ma-system.md`. The previous v2 signal rules are retired.
+On 2026-10-17 the user requested the YouTube 以太坊教授幣哥 dual-MA system as the sole trade-decision path and confirmed stock daily bars. Current rule version is `bige-dual-ma-v2`; source mapping, engineering assumptions and migration are in `docs/dual-ma-system.md`. The previous v2 signal rules are retired.
+
+On 2026-12-05 the user approved `bige-dual-ma-v2`: the daily compression threshold is calibrated offline and written into `DualMAConfig`, the first-pullback reference moves from the MA20/EMA20 band to MA20 alone, and weekly/4h/1h gain a read-only compression readout. Calibration is frequency-only and is disclosed in every report; it is not an economic validation.
 
 ## Scope
 
@@ -24,7 +26,8 @@ On 2026-10-17 the user requested the YouTube 以太坊教授幣哥 dual-MA syste
 - Add failing tests before changing signal or risk behavior. Tests never use the live network.
 - Preserve data quality, closed-bar checks, cross-timeframe adjustment warnings and UTC timestamp regressions.
 - Use only data available at the signal timestamp. Channels exclude the signal bar; structural pivots are available only after confirmation.
-- Rule version `bige-dual-ma-v1`: require 120 closed bars for all six averages; no short-history substitute. Only compression breakout confirmation or the first qualifying MA20-band pullback can create candidates. Do not restore EMA50/200, ADX, volume or Donchian entry filters. Keep source concepts separate from engineering thresholds in `naked_k_config.py`.
+- Rule version `bige-dual-ma-v2`: require 120 closed bars for all six averages; no short-history substitute. Only compression breakout confirmation or the first qualifying MA20 pullback can create candidates. Do not restore EMA50/200, ADX, volume or Donchian entry filters. Keep source concepts separate from engineering thresholds in `naked_k_config.py`.
+- The daily compression threshold is the only one that can create a trade. `readout_width_pct` covers weekly/4h/1h and is read-only. Re-run `naked_k_calibration.py` before changing any default, and disclose sample, method, run date and `returns_optimized: false`. If no threshold meets the anchor, record the fallback rule instead of presenting the value as anchor-compliant.
 - Backtest production warmup is at least 120 bars. Keep targets fixed after entry; retain the entry-specific stop family and use conservative stop-first ordering on ambiguous intraday bars. Mark EMA50/200 comparisons unavailable if EMA200 is missing at the initial signal; never report a cash-only curve as a valid unavailable benchmark. Report mode changes using only each signal's available prefix.
 - Trend strength is not direction, a risk multiple is not a target prediction, and a rule threshold is not a calibrated probability.
 - Observation indicators must not vote on or mutate trade actions or risk budgets. Pattern confirmation means the documented geometry/price rule was met, not that a trade will profit. Oversold is not an automatic buy; volume proxies cannot identify institutions. Keep missing/insufficient values explicit.
@@ -34,6 +37,12 @@ On 2026-10-17 the user requested the YouTube 以太坊教授幣哥 dual-MA syste
 - Backtest uses next-open execution, adverse slippage, costs and multi-day positions. No fills at stale trigger prices, fake final liquidation or trade-count-scaled Sharpe.
 - Do not claim investment effectiveness from passing unit tests or synthetic market fixtures. Real economic validation requires disclosed samples, costs and out-of-sample comparisons.
 - Keep new research artifacts in `reports/`; append journal records without deleting historical schemas or reports.
+
+## Current holdings source
+
+- When the user asks to analyze “我的持仓”, “当前持仓” or refresh an existing holdings analysis, first re-read the pinned chat titled `持仓` (thread `01a07008-9680-79f3-8612-57d3fd5f921b`) using the app's thread tools. Its latest screenshots and explicit transaction confirmations are the source of truth; future allocation plans are not completed trades.
+- Inspect that chat's latest `outputs/holdings-YYYY-MM-DD.json` under `/Users/lodatang/Documents/Codex/2026-09-05/zai`, then reconcile any newer messages or screenshots before choosing tickers. Never freeze this run's ticker list or treat a missing row as a confirmed sale. Record the source date and exclusions in each fresh `reports/` run.
+- Screenshot weights describe securities market value, not necessarily net-asset exposure. If account drawdown, original entry/stop/target or other required risk fields are missing, retain unknown values; do not fabricate a complete `--account-path` input or interpret zero candidate exposure as an instruction to liquidate actual holdings.
 
 ## Commands
 

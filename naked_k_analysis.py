@@ -339,6 +339,10 @@ def format_report(run_date: str, reports: list[InstrumentReport], journal_path: 
         parameters = trend['strategy']['parameters']
         lines.append(f"- 程序口径：六线带宽≤{parameters['cluster_width_pct']:g}%且连续{parameters['cluster_min_bars']}根；"
                      f"突破连续{parameters['confirmation_bars']}根收盘确认；止损缓冲{parameters['stop_buffer_pct']:g}%。")
+        calibration = trend['strategy']['calibration']
+        lines.append(f"- 阈值标定：{calibration['run_date']} 离线回放，样本 {calibration['sample']}；方法 {calibration['method']}；"
+                     f"锚为每标的每季密集段数中位数落在{calibration['anchor'][0]}–{calibration['anchor'][1]}；未优化收益。")
+        lines.append('- 阈值是样本内工程选择，不是原作者公布的参数，也不代表胜率或未来收益。')
         cluster = trend['cluster']
         if cluster:
             lines.append(f"- 当前密集区：{_display(cluster['lower'])}–{_display(cluster['upper'])}；"
@@ -359,7 +363,7 @@ def format_report(run_date: str, reports: list[InstrumentReport], journal_path: 
             lines += [f"- 候选入场：仅信号日后的下一交易日开盘有效，盘中不追补；参考收盘 {_display(report.entry_trigger)}，最高开盘价 {_display(trend['max_entry'])}",
                       f"- 初始止损：{_display(report.stop_loss)}；开盘须仍高于形态边界 {_display(trend['entry_floor'])}；按实际开盘重算风险与盈亏比。",
                       f'- 仓位预算：{report.position_size}',
-                      '- 退出：密集区开仓使用原密集区止损；首次回踩开仓使用20均线带保护位，只收紧。触及计划止盈位退出。']
+                      '- 退出：密集区开仓使用原密集区止损；首次回踩开仓使用MA20保护位，只收紧。触及计划止盈位退出。']
         else:
             lines.append('- 新仓：0%；当前没有可执行的新仓计划。')
         if report.risk_plan.get('guardrails'):
@@ -472,7 +476,8 @@ def run_analysis(tickers: list[tuple[str, str]], journal_path: Path,
             report = build_trade_plan(name, ticker, daily, weekly, previous, config=config, account_state=account_state,
                                       context=contexts.get(ticker), session=session)
             try:
-                report.verification = naked_k_verification.build_verification(ticker, daily, weekly, hourly, report.trend, clock)
+                report.verification = naked_k_verification.build_verification(ticker, daily, weekly, hourly, report.trend, clock,
+                                                                              config=config.strategy)
                 for key, item in report.verification['timeframes'].items():
                     if 'as_of' in item:
                         report.data_sources[key] = item['source']

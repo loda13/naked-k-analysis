@@ -10,6 +10,8 @@ from typing import Any
 
 
 DEFAULT_ACTION_GROSS_CAPS = {'买入': 30.0, '小仓试错': 15.0, '减仓': 0.0, '回避': 0.0, '观望': 0.0}
+READOUT_TIMEFRAMES = ('weekly', 'four_hour', 'hourly')
+DEFAULT_READOUT_WIDTH_PCT = {'weekly': 17.0, 'four_hour': 6.0, 'hourly': 2.0}
 
 
 def number(value: Any, name: str, minimum: float = 0, maximum: float = 100) -> float:
@@ -56,7 +58,7 @@ class PortfolioConfig:
 @dataclass(frozen=True)
 class DualMAConfig:
     # These numerical definitions are engineering choices, not video quotations.
-    cluster_width_pct: float = 1.0
+    cluster_width_pct: float = 7.0
     cluster_min_bars: int = 3
     confirmation_bars: int = 2
     setup_max_bars: int = 20
@@ -67,6 +69,7 @@ class DualMAConfig:
     min_reward_risk: float = 3.0
     fibonacci_ratio: float = 1.618
     fibonacci_anchors: dict[str, dict[str, str]] = field(default_factory=dict)
+    readout_width_pct: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_READOUT_WIDTH_PCT))
 
     def __post_init__(self):
         number(self.cluster_width_pct, 'cluster_width_pct', .001, 20)
@@ -74,6 +77,11 @@ class DualMAConfig:
         number(self.max_entry_gap_r, 'max_entry_gap_r', 0, 10)
         number(self.take_profit_r, 'take_profit_r', 1, 100)
         number(self.min_reward_risk, 'min_reward_risk', 1, 100)
+        if not isinstance(self.readout_width_pct, dict) or set(self.readout_width_pct) - set(READOUT_TIMEFRAMES):
+            raise ValueError('readout_width_pct must be an object keyed by weekly, four_hour or hourly')
+        for key, value in self.readout_width_pct.items():
+            number(value, f'readout_width_pct.{key}', .001, 20)
+        object.__setattr__(self, 'readout_width_pct', {**DEFAULT_READOUT_WIDTH_PCT, **self.readout_width_pct})
         for key in ('cluster_min_bars', 'confirmation_bars', 'setup_max_bars'):
             if type(getattr(self, key)) is not int or not 1 <= getattr(self, key) <= 250:
                 raise ValueError(f'{key} must be an integer in [1, 250]')
@@ -96,6 +104,15 @@ class DualMAConfig:
                 raise ValueError('fibonacci anchor dates must be YYYY-MM-DD') from None
             if high >= low:
                 raise ValueError('fibonacci high_date must precede low_date')
+
+
+def compression_threshold(config: DualMAConfig, timeframe: str) -> float:
+    """Daily is the only threshold that can create a trade; other timeframes are read-only."""
+    if timeframe == 'daily':
+        return config.cluster_width_pct
+    if timeframe not in READOUT_TIMEFRAMES:
+        raise ValueError(f'unsupported compression timeframe: {timeframe}')
+    return config.readout_width_pct[timeframe]
 
 
 @dataclass(frozen=True)

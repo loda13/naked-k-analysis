@@ -6,8 +6,9 @@ from typing import Any
 
 import pandas as pd
 
+from naked_k_config import DualMAConfig
 from naked_k_portfolio import classify_market, market_timezone_name
-from naked_k_trend import MIN_HISTORY, MA_PERIODS, indicator_frame
+from naked_k_trend import MIN_HISTORY, MA_PERIODS, compression_readout, indicator_frame
 from naked_k_zones import detect_price_zones, validate_ohlcv
 from westock_wrapper import adjustments_comparable
 
@@ -15,6 +16,12 @@ VERSION = 'dual-ma-verification-v1'
 RATIOS = (0., .236, .382, .5, .618, .786, 1.)
 LABELS = {'weekly': '周线', 'daily': '日线', 'four_hour': '4小时', 'hourly': '1小时'}
 DIRECTIONS = {'up': '六线上方', 'down': '六线下方', 'transition': '六线之间', 'unknown': '数据不足'}
+COMPRESSION_VERDICTS = {'compressed': '六线密集', 'not_compressed': '未密集', 'insufficient': '数据不足', 'unavailable': '无数据'}
+PATTERN_STAGES = {'waiting_cluster': '等待合格密集区', 'cluster_ready': '密集区已识别，等待方向确认',
+                  'breakout_pending': '突破待收盘确认', 'breakout_confirmed': '密集区突破已确认',
+                  'waiting_first_pullback': '等待首次回踩20均线', 'pullback_confirmed': '首次回踩已确认',
+                  'pullback_consumed': '首次触碰机会已用完', 'invalidated': '原密集区方向失效',
+                  'expired': '原形态观察窗口已过'}
 GOLDEN_POLICIES = {
     'daily': {'lookback': 252, 'swing_window': 5, 'min_span_bars': 20, 'min_move_pct': 10.},
     'weekly': {'lookback': 156, 'swing_window': 2, 'min_span_bars': 8, 'min_move_pct': 10.},
@@ -254,9 +261,10 @@ def recent_golden_section(frame, timeframe, reference_price=None):
     return result
 
 
-def _snapshot(frame):
+def _snapshot(frame, config, timeframe):
     if frame is None or frame.empty:
-        return {'status': 'unavailable', 'reason': (frame.attrs.get('verification_reason') if frame is not None else None) or '未取得该周期数据'}
+        return {'status': 'unavailable', 'reason': (frame.attrs.get('verification_reason') if frame is not None else None) or '未取得该周期数据',
+                'compression': compression_readout(frame, config, timeframe=timeframe)}
     data = validate_ohlcv(frame)
     row = indicator_frame(data).iloc[-1]
     bands = {}
@@ -277,10 +285,12 @@ def _snapshot(frame):
             'ma_order': order, 'bands': bands, 'last_confirmed_low': low,
             'source': str(data.attrs.get('source', 'unknown')), 'adjustment': str(data.attrs.get('adjustment', 'unknown')),
             'incomplete_windows_removed': int(data.attrs.get('incomplete_windows_removed', 0)),
-            'duplicate_week_rows_removed': int(data.attrs.get('duplicate_week_rows_removed', 0))}
+            'duplicate_week_rows_removed': int(data.attrs.get('duplicate_week_rows_removed', 0)),
+            'compression': compression_readout(frame, config, timeframe=timeframe)}
 
 
-def build_verification(ticker, daily, weekly, hourly, trend, now):
+def build_verification(ticker, daily, weekly, hourly, trend, now, *, config: DualMAConfig | None = None):
+    config = config or DualMAConfig()
     limits, frames = [], {'weekly': None, 'daily': daily, 'four_hour': None, 'hourly': None}
     if weekly is not None:
         try:
@@ -292,7 +302,7 @@ def build_verification(ticker, daily, weekly, hourly, trend, now):
             frames['hourly'], frames['four_hour'] = prepare_intraday(hourly, ticker, now)
         except ValueError as exc:
             limits.append(str(exc))
-    snapshots = {key: _snapshot(frame) for key, frame in frames.items()}
+    snapshots = {key: _snapshot(frame, config, key) for key, frame in frames.items()}
     baseline = snapshots['daily']
     supporting, conflicting = [], []
     if baseline['status'] != 'ready' or trend['direction'] == 'unknown':
@@ -437,6 +447,16 @@ def format_verification(result: dict[str, Any]) -> list[str]:
         low = item.get('last_confirmed_low')
         if low:
             lines.append(f"- {LABELS[key]}最近已确认局部低点：{low['lower']:.2f}（{low['swing_date']}，{low['confirmed_at']}后才可知）；不自动等同新起涨点。")
+    lines += ['', '| 周期 | 六线带宽 | 阈值 | 压缩判定 | 形态进度 |', '|---|---:|---:|---|---|']
+    for key, item in result.get('timeframes', {}).items():
+        compression = item.get('compression') or {}
+        width, threshold = compression.get('ma_width_pct'), compression.get('threshold_pct')
+        lines.append(f"| {LABELS[key]} | {f'{width:.2f}%' if width is not None else '—'} | "
+                     f"{f'{threshold:g}%' if threshold is not None else '—'} | "
+                     f"{COMPRESSION_VERDICTS.get(compression.get('verdict'), '—')} | "
+                     f"{PATTERN_STAGES.get(compression.get('pattern_state'), '—')} |")
+    lines += ['', '- 密集阈值按周期分别标定；4小时/1小时沿用日线的连续根数、确认根数与观察窗口根数，未按周期缩放。',
+              '- 该读数只描述带宽与形态进度，不产生开仓、止损、目标或仓位；小时帧缺口来自不完整窗口剔除，只披露不修补。']
     fib = result.get('major_retracement', {})
     if fib.get('status') != 'ready':
         lines.append('- 大波段回撤数据不足：' + fib.get('reason', '未取得有效锚点'))

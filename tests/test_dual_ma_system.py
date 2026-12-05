@@ -25,7 +25,7 @@ class DualMATests(unittest.TestCase):
     def test_six_lines_and_full_history_are_required(self):
         for length in (55, 119, 120, 205):
             signal = trend.analyze_trend(candles(np.linspace(100, 150, length)))
-            self.assertEqual(signal['rule_version'], 'bige-dual-ma-v1')
+            self.assertEqual(signal['rule_version'], 'bige-dual-ma-v2')
             self.assertEqual(signal['status'], 'ready' if length >= 120 else 'insufficient_history')
             for period in (20, 60, 120):
                 self.assertIn(f'ma{period}', signal['indicators'])
@@ -68,16 +68,16 @@ class DualMATests(unittest.TestCase):
         base = candles([100.] * 125 + [102., 102.] + list(np.linspace(103, 110, 8)))
         data = candles(list(base.Close) + [float(base.Close.iloc[-1])])
         ind = trend.indicator_frame(data).iloc[-1]
-        data.iloc[-1, data.columns.get_loc('Low')] = min(ind.ma20, ind.ema20) + .01
+        data.iloc[-1, data.columns.get_loc('Low')] = ind.ma20 - .01
         first = trend.analyze_trend(data)
         self.assertTrue(first['entry_candidate'])
         self.assertEqual(first['setup']['kind'], 'first_pullback_20')
-        self.assertAlmostEqual(first['stop_loss'], min(ind.ma20, ind.ema20) * .999)
+        self.assertAlmostEqual(first['stop_loss'], ind.ma20 * .999)
         later = pd.concat([data, data.iloc[-1:].set_axis([data.index[-1] + pd.offsets.BDay()])])
         self.assertFalse(trend.analyze_trend(later)['entry_candidate'])
         failed = data.copy()
-        failed.iloc[-1, failed.columns.get_loc('Close')] = min(ind.ma20, ind.ema20) - 1
-        failed.iloc[-1, failed.columns.get_loc('Low')] = min(ind.ma20, ind.ema20) - 2
+        failed.iloc[-1, failed.columns.get_loc('Close')] = ind.ma20 - 1
+        failed.iloc[-1, failed.columns.get_loc('Low')] = ind.ma20 - 2
         self.assertFalse(trend.analyze_trend(failed)['entry_candidate'])
 
     def test_price_zones_volume_and_old_indicators_do_not_vote(self):

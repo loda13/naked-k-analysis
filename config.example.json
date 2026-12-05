@@ -1,6 +1,6 @@
 {
   "strategy": {
-    "cluster_width_pct": 1.0,
+    "cluster_width_pct": 7.0,
     "cluster_min_bars": 3,
     "confirmation_bars": 2,
     "setup_max_bars": 20,
@@ -10,7 +10,8 @@
     "take_profit_r": 3.0,
     "min_reward_risk": 3.0,
     "fibonacci_ratio": 1.618,
-    "fibonacci_anchors": {}
+    "fibonacci_anchors": {},
+    "readout_width_pct": {"weekly": 17.0, "four_hour": 6.0, "hourly": 2.0}
   },
   "risk": {
     "account_risk_pct": 1.0,

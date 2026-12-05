@@ -210,7 +210,7 @@ class BacktestTests(unittest.TestCase):
         transitions = result["audit"]["signal_mode_transitions"]
         self.assertEqual([(item["daily_rows"], item["history_mode"], item["direction_basis"])
                           for item in transitions], [(120, "full", "ma_ema_20_60_120")])
-        self.assertEqual({item["rule_version"] for item in transitions}, {"bige-dual-ma-v1"})
+        self.assertEqual({item["rule_version"] for item in transitions}, {"bige-dual-ma-v2"})
 
     def test_walk_forward_preserves_open_window_positions_and_explains_marked_synthesis(self):
         frame = bars([100] * 205 + list(range(100, 110)), lows=[99] * 215)

@@ -1,16 +1,36 @@
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any
 import numpy as np
 import pandas as pd
-from naked_k_config import DualMAConfig
+from naked_k_config import DualMAConfig, compression_threshold
 from naked_k_zones import detect_price_zones, validate_ohlcv
 
 MIN_HISTORY = 120
-RULE_VERSION = 'bige-dual-ma-v1'
+RULE_VERSION = 'bige-dual-ma-v2'
 MA_PERIODS = (20, 60, 120)
 SOURCE_URL = 'https://www.youtube.com/watch?v=vdCdg4MdwBs'
+READOUT_SCOPE = 'observation_only_no_signal_or_budget_effect'
+CLUSTER_WIDTH_CALIBRATION = {
+    'sample': '20 tickers requested; daily 18 usable (005930.KS/000660.KS failed OHLCV geometry), weekly 20, '
+              'four_hour 15, hourly 17; 3y daily / 5y weekly / 1y hourly; '
+              '198 daily, 235 weekly, 60 four-hour and 80 hourly ticker-quarters after the 120-bar warmup',
+    'method': 'full-bar replay of the production _setups engine per (ticker, threshold) on a 1.00-20.00 step 0.25 grid; '
+              'frequency-only, returns never inspected',
+    'run_date': '2026-12-05',
+    'anchor': [1, 6],
+    'anchor_coverage_required': 0.60,
+    'selected_daily': 7.0,
+    'selected_readout': {'weekly': 17.0, 'four_hour': 6.0, 'hourly': 2.0},
+    'anchor_met': {'daily': False, 'weekly': False, 'four_hour': True, 'hourly': True},
+    'selection_rule': {'daily': 'anchor_not_met_max_coverage_fallback',
+                       'weekly': 'anchor_not_met_max_coverage_fallback',
+                       'four_hour': 'anchor_met', 'hourly': 'anchor_met'},
+    'returns_optimized': False,
+    'audit_finding': '原片未公布密集数值；第三方逐帧审计显示单一带宽阈值无法区分正负样本；'
+                     '日线在1%–20%内无任何阈值达到每标的每季1–6个密集段的锚，密集段数在7%附近见顶后随带宽放宽而下降。',
+}
 
 
 def _validated(frame: pd.DataFrame) -> pd.DataFrame:
@@ -77,7 +97,7 @@ def _ordered(bands: list[tuple[float, float]], side: str) -> bool:
     return bands[0][1] < bands[1][0] and bands[1][1] < bands[2][0]
 
 
-def _setups(data: pd.DataFrame, config: DualMAConfig) -> dict[str, Any]:
+def _setups(data: pd.DataFrame, config: DualMAConfig, sink: list | None = None) -> dict[str, Any]:
     """Replay closed bars, freezing the cluster before its first breakout bar."""
     cluster, pending, confirmed, event = None, None, None, None
     history, run, episode, registered = [], 0, None, None
@@ -88,6 +108,7 @@ def _setups(data: pd.DataFrame, config: DualMAConfig) -> dict[str, Any]:
         if i + 1 < MIN_HISTORY:
             continue
         bands = _bands(row)
+        ma20 = row.ma20
         lower, upper = min(x[0] for x in bands), max(x[1] for x in bands)
         dense = (upper / lower - 1) * 100 <= config.cluster_width_pct
         if dense:
@@ -122,7 +143,7 @@ def _setups(data: pd.DataFrame, config: DualMAConfig) -> dict[str, Any]:
                     confirmed = {'side': side, 'index': i}
                     event = {'kind': 'cluster_breakout', 'side': side}
                     state = 'breakout_confirmed'
-                    detached = row.Low > bands[0][1] if side == 'long' else row.High < bands[0][0]
+                    detached = row.Low > ma20 if side == 'long' else row.High < ma20
             else:
                 pending = None
                 state = 'cluster_ready'
@@ -136,8 +157,8 @@ def _setups(data: pd.DataFrame, config: DualMAConfig) -> dict[str, Any]:
             elif i - confirmed['index'] > config.setup_max_bars:
                 consumed, state = True, 'expired'
             elif not consumed:
-                touch = row.Low <= bands[0][1] if side == 'long' else row.High >= bands[0][0]
-                held = row.Close > bands[0][1] if side == 'long' else row.Close < bands[0][0]
+                touch = row.Low <= ma20 if side == 'long' else row.High >= ma20
+                held = row.Close > ma20 if side == 'long' else row.Close < ma20
                 if detached and touch:
                     consumed = True
                     state = 'pullback_consumed'
@@ -146,15 +167,17 @@ def _setups(data: pd.DataFrame, config: DualMAConfig) -> dict[str, Any]:
                         state = 'pullback_confirmed'
                 else:
                     state = 'waiting_first_pullback'
-                    detached = detached or (row.Low > bands[0][1] if side == 'long' else row.High < bands[0][0])
+                    detached = detached or (row.Low > ma20 if side == 'long' else row.High < ma20)
             elif state == 'pullback_confirmed':
                 state = 'pullback_consumed'
         if event:
-            band = (cluster['lower'], cluster['upper']) if event['kind'] == 'cluster_breakout' else bands[0]
+            band = (cluster['lower'], cluster['upper']) if event['kind'] == 'cluster_breakout' else (ma20, ma20)
             stop = band[0] * (1 - config.stop_buffer_pct / 100) if event['side'] == 'long' else band[1] * (1 + config.stop_buffer_pct / 100)
             event.update(confirmed_at=pd.Timestamp(row.Index).isoformat(), stop_loss=stop,
                          entry_floor=band[1] if event['side'] == 'long' else None,
                          cluster_start=cluster['start'])
+            if sink is not None:
+                sink.append(dict(event))
     clean = lambda x: {k: v for k, v in x.items() if k != 'last_index'}
     return {'setup': event, 'setup_state': state, 'cluster': clean(cluster) if cluster else None,
             'historical_clusters': [clean(x) for x in history]}
@@ -233,7 +256,8 @@ def analyze_trend(frame: pd.DataFrame, config: DualMAConfig | None = None, *, ti
             'exit_plan': {'method': config.exit_method, 'target_r': config.take_profit_r,
                           'target_price': target, 'min_reward_risk': config.min_reward_risk},
             'strategy': {'source_url': SOURCE_URL, 'implementation': 'documented_engineering_adaptation',
-                         'parameters': asdict(config)}, 'reasons': reasons, 'validation_status': 'UNVALIDATED'}
+                         'parameters': asdict(config), 'calibration': CLUSTER_WIDTH_CALIBRATION},
+            'reasons': reasons, 'validation_status': 'UNVALIDATED'}
 
 
 def evaluate_entry(signal: dict[str, Any], open_price: float) -> dict[str, Any]:
@@ -272,4 +296,39 @@ def protective_stop(signal: dict[str, Any], entry_setup: str | None, previous_st
         return previous_stop
     ind = signal['indicators']
     buffer = signal['strategy']['parameters']['stop_buffer_pct'] / 100
-    return max(previous_stop, min(ind['ma20'], ind['ema20']) * (1 - buffer))
+    return max(previous_stop, ind['ma20'] * (1 - buffer))
+
+
+def _dense_run(data: pd.DataFrame, width_pct: float) -> int:
+    run = 0
+    for row in reversed(list(data.itertuples())):
+        bands = _bands(row)
+        lower, upper = min(x[0] for x in bands), max(x[1] for x in bands)
+        if (upper / lower - 1) * 100 > width_pct:
+            break
+        run += 1
+    return run
+
+
+def compression_readout(frame: pd.DataFrame, config: DualMAConfig | None = None, *, timeframe: str = 'daily') -> dict[str, Any]:
+    """Bandwidth, compression verdict and pattern progress for one timeframe; never an order."""
+    settings = config or DualMAConfig()
+    threshold = compression_threshold(settings, timeframe)
+    base = {'timeframe': timeframe, 'threshold_pct': threshold, 'ma_width_pct': None, 'verdict': 'unavailable',
+            'dense_run_bars': 0, 'pattern_state': None, 'cluster': None, 'historical_cluster_count': 0,
+            'scope': READOUT_SCOPE}
+    if frame is None or frame.empty:
+        return {**base, 'status': 'unavailable', 'reason': '未取得该周期K线'}
+    data = indicator_frame(frame)
+    if len(data) < MIN_HISTORY:
+        return {**base, 'status': 'insufficient', 'verdict': 'insufficient',
+                'reason': f'不足{MIN_HISTORY}根完整K线（{len(data)}根），六线不可比较'}
+    row = data.iloc[-1]
+    bands = _bands(row)
+    lower, upper = min(x[0] for x in bands), max(x[1] for x in bands)
+    width = (upper / lower - 1) * 100
+    context = _setups(data, replace(settings, cluster_width_pct=threshold))
+    return {**base, 'status': 'ready', 'reason': '', 'ma_width_pct': width,
+            'verdict': 'compressed' if width <= threshold else 'not_compressed',
+            'dense_run_bars': _dense_run(data, threshold), 'pattern_state': context['setup_state'],
+            'cluster': context['cluster'], 'historical_cluster_count': len(context['historical_clusters'])}

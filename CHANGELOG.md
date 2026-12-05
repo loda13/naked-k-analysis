@@ -1,5 +1,15 @@
 # Changelog
 
+## v6.0.0 — 2026-12-05
+
+- Breaking rule change: `bige-dual-ma-v1` → `bige-dual-ma-v2`. The daily compression threshold moves from a hard-coded 1% to an offline-calibrated 7.0%, and the first-pullback reference moves from the MA20/EMA20 band to MA20 alone. v1 and v2 journals and backtests must not be spliced.
+- Add `naked_k_calibration.py`: frequency-only threshold calibration over a 1.00–20.00% grid, reusing the production `_setups` engine. It never inspects returns and records `returns_optimized: false`. Artifacts land in `reports/calibration/`.
+- Record that **no daily threshold meets the 1–6 anchor**: the median per-ticker-quarter cluster count is 0 across the whole 1–20% grid and coverage peaks at 37%. Daily and weekly fall back to the highest-coverage threshold and are labelled `anchor_not_met_max_coverage_fallback`. 4h (6.0%) and 1h (2.0%) do meet the anchor.
+- Add read-only multi-timeframe compression readouts for weekly/4h/1h under `verification.timeframes[*].compression`, with a new bandwidth/threshold/verdict/pattern-progress table inside the cross-verification block. These never produce orders, stops, targets or budgets.
+- Add `readout_width_pct` to `DualMAConfig` and `compression_threshold()`; legacy float `cluster_width_pct` configs still load.
+- Disclose the calibration sample, method, run date, anchor and fallback rule in every report, journal and audit record. `validation_status` remains `UNVALIDATED`.
+- Fix the calibration denominator to exclude the 120-bar warmup quarters, which previously understated cluster frequency.
+
 ## v5.1.0 — 2026-11-21
 
 - Add ten dated, per-instrument checks under `principles` (`market-principles-v1`) covering price, volume, moving averages, position discipline, market breadth, sector participation and limit events. Include evidence and missing inputs in Markdown, JSON and the append-only journal.
