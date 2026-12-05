@@ -320,9 +320,13 @@ def format_report(run_date: str, reports: list[InstrumentReport], journal_path: 
               'waiting_first_pullback': '等待首次回踩20均线', 'pullback_confirmed': '首次回踩已确认',
               'pullback_consumed': '首次触碰机会已用完，不追认后续回踩', 'invalidated': '原密集区方向失效',
               'expired': '原形态观察窗口已过'}
+    expired_while_compressed = '本段密集的形态窗口已过，需带宽先扩后缩才开启新一轮'
     exits = {'fixed_r': '固定赔率', 'previous_cluster': '历史密集区', 'fibonacci': '显式锚点斐波那契'}
     for report in reports:
         trend, ind = report.trend, report.trend['indicators']
+        stage = (expired_while_compressed
+                 if trend['setup_state'] == 'expired' and trend['ma_state'] == 'compression'
+                 else stages[trend['setup_state']])
         warning = format_adjustment_warning((adjustment_conflicts or {}).get(report.ticker))
         lines += [f'## {_markdown_label(report.name)} {_markdown_label(report.ticker)}',
                   '- 数据源：' + '；'.join(f'{k} `{v}`' for k, v in report.data_sources.items()),
@@ -335,7 +339,7 @@ def format_report(run_date: str, reports: list[InstrumentReport], journal_path: 
                   f"- MA20 / EMA20：{_display(ind.get('ma20'))} / {_display(ind.get('ema20'))}",
                   f"- MA60 / EMA60：{_display(ind.get('ma60'))} / {_display(ind.get('ema60'))}",
                   f"- MA120 / EMA120：{_display(ind.get('ma120'))} / {_display(ind.get('ema120'))}",
-                  f"- 六线带宽：{_display(trend['ma_width_pct'])}%；形态进度：{stages[trend['setup_state']]}"]
+                  f"- 六线带宽：{_display(trend['ma_width_pct'])}%；形态进度：{stage}"]
         parameters = trend['strategy']['parameters']
         lines.append(f"- 程序口径：六线带宽≤{parameters['cluster_width_pct']:g}%且连续{parameters['cluster_min_bars']}根；"
                      f"突破连续{parameters['confirmation_bars']}根收盘确认；止损缓冲{parameters['stop_buffer_pct']:g}%。")

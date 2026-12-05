@@ -22,6 +22,7 @@ PATTERN_STAGES = {'waiting_cluster': '等待合格密集区', 'cluster_ready': '
                   'waiting_first_pullback': '等待首次回踩20均线', 'pullback_confirmed': '首次回踩已确认',
                   'pullback_consumed': '首次触碰机会已用完', 'invalidated': '原密集区方向失效',
                   'expired': '原形态观察窗口已过'}
+EXPIRED_WHILE_COMPRESSED = '本段密集的形态窗口已过，需带宽先扩后缩才开启新一轮'
 GOLDEN_POLICIES = {
     'daily': {'lookback': 252, 'swing_window': 5, 'min_span_bars': 20, 'min_move_pct': 10.},
     'weekly': {'lookback': 156, 'swing_window': 2, 'min_span_bars': 8, 'min_move_pct': 10.},
@@ -451,11 +452,14 @@ def format_verification(result: dict[str, Any]) -> list[str]:
     for key, item in result.get('timeframes', {}).items():
         compression = item.get('compression') or {}
         width, threshold = compression.get('ma_width_pct'), compression.get('threshold_pct')
+        state, verdict = compression.get('pattern_state'), compression.get('verdict')
+        stage = (EXPIRED_WHILE_COMPRESSED if state == 'expired' and verdict == 'compressed'
+                 else PATTERN_STAGES.get(state, '—'))
         lines.append(f"| {LABELS[key]} | {f'{width:.2f}%' if width is not None else '—'} | "
                      f"{f'{threshold:g}%' if threshold is not None else '—'} | "
-                     f"{COMPRESSION_VERDICTS.get(compression.get('verdict'), '—')} | "
-                     f"{PATTERN_STAGES.get(compression.get('pattern_state'), '—')} |")
+                     f"{COMPRESSION_VERDICTS.get(verdict, '—')} | {stage} |")
     lines += ['', '- 密集阈值按周期分别标定；4小时/1小时沿用日线的连续根数、确认根数与观察窗口根数，未按周期缩放。',
+              '- 一个密集段只产生一次形态机会；形态进度显示窗口已过而压缩判定仍为六线密集时，密集本身仍成立，但需带宽先扩后缩才会开启新一轮。',
               '- 该读数只描述带宽与形态进度，不产生开仓、止损、目标或仓位；小时帧缺口来自不完整窗口剔除，只披露不修补。']
     fib = result.get('major_retracement', {})
     if fib.get('status') != 'ready':
