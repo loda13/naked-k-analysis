@@ -41,7 +41,7 @@ On 2026-12-05 the user approved `bige-dual-ma-v2`: the daily compression thresho
 ## Current holdings source
 
 - When the user asks to analyze “我的持仓”, “当前持仓” or refresh an existing holdings analysis, first re-read the pinned chat titled `持仓` (thread `01a07008-9680-79f3-8612-57d3fd5f921b`) using the app's thread tools. Its latest screenshots and explicit transaction confirmations are the source of truth; future allocation plans are not completed trades.
-- Inspect that chat's latest `outputs/holdings-YYYY-MM-DD.json` under `/Users/lodatang/Documents/Codex/2026-09-05/zai`, then reconcile any newer messages or screenshots before choosing tickers. Never freeze this run's ticker list or treat a missing row as a confirmed sale. Record the source date and exclusions in each fresh `reports/` run.
+- Inspect that chat's latest `outputs/holdings-YYYY-MM-DD.json` under `/Users/lodatang/Codex/2026-09-05/zai`, then reconcile any newer messages or screenshots before choosing tickers. Never freeze this run's ticker list or treat a missing row as a confirmed sale. Record the source date and exclusions in each fresh `reports/` run.
 - Screenshot weights describe securities market value, not necessarily net-asset exposure. If account drawdown, original entry/stop/target or other required risk fields are missing, retain unknown values; do not fabricate a complete `--account-path` input or interpret zero candidate exposure as an instruction to liquidate actual holdings.
 
 ## Commands
