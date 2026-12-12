@@ -24,6 +24,7 @@ import naked_k_trend
 import naked_k_observations
 import naked_k_principles
 import naked_k_verification
+import naked_k_longterm
 import westock_wrapper as yf
 
 DEFAULT_JOURNAL_PATH = Path("reports/naked_k_journal.jsonl")
@@ -408,6 +409,7 @@ def format_report(run_date: str, reports: list[InstrumentReport], journal_path: 
         if vwap:
             lines.append(f"- 锚定VWAP：{_display(vwap['value'])}；锚点 {vwap['anchor_date']}，确认于 {vwap['confirmed_at']}（HLC3成交量近似）")
         lines.extend(naked_k_observations.format_observations(report.observations))
+        lines.extend(naked_k_longterm.format_longterm(report.longterm))
         lines.extend(_news_appendix(report))
         lines.append('')
     proposal = naked_k_portfolio.evaluate_portfolio_exposure(reports, (config or naked_k_config.TradingConfig()).portfolio)
@@ -434,9 +436,12 @@ def run_analysis(tickers: list[tuple[str, str]], journal_path: Path,
                  config: naked_k_config.TradingConfig | None = None,
                  audit_path: Path | None = None, *, account_state: dict | None = None, contexts: dict | None = None,
                  news: bool = False, news_lookback_days: int = 7, news_max_items: int = 12,
-                 news_get=None, news_search_factory=None, now: pd.Timestamp | None = None) -> tuple[str, list[InstrumentReport]]:
+                 news_get=None, news_search_factory=None, now: pd.Timestamp | None = None,
+                 longterm: bool = False, fundamentals_provider=None) -> tuple[str, list[InstrumentReport]]:
     if not tickers or news_lookback_days <= 0 or news_max_items <= 0:
         raise ValueError('tickers required; news limits must be positive')
+    if longterm and fundamentals_provider is None:
+        fundamentals_provider = naked_k_longterm.fetch_fundamentals
     symbols = [symbol.strip().upper() for _, symbol in tickers]
     if any(not s for s in symbols) or len(set(symbols)) != len(symbols):
         raise ValueError('tickers must be nonempty and unique')
@@ -525,6 +530,13 @@ def run_analysis(tickers: list[tuple[str, str]], journal_path: Path,
                 except Exception as exc:
                     report.news = {'status': 'unavailable', 'items': []}
                     audit.warning('news_unavailable', ticker=ticker, error_type=type(exc).__name__)
+            if longterm:
+                try:
+                    report.longterm = naked_k_longterm.build_longterm_observations(fundamentals_provider(ticker))
+                except Exception as exc:
+                    report.longterm = {'version': naked_k_longterm.LONGTERM_VERSION, 'ticker': ticker,
+                                       'status': 'unavailable', 'reason': '长期基本面数据获取失败', 'limitations': []}
+                    audit.warning('longterm_unavailable', ticker=ticker, error_type=type(exc).__name__)
             reports.append(report)
         except Exception as exc:
             audit.error('run_failed', ticker=ticker, error_type=type(exc).__name__)
@@ -536,6 +548,8 @@ def run_analysis(tickers: list[tuple[str, str]], journal_path: Path,
                    signal_state=report.signal_state, account_status=report.account['status'],
                    observation_version=report.observations.get('version'),
                    principles_version=report.principles.get('version'),
+                   longterm_version=report.longterm.get('version'),
+                   longterm_status=report.longterm.get('status'),
                    verification_version=report.verification.get('version'), verification_status=report.verification.get('status'),
                    entry_setup=(report.trend.get('setup') or {}).get('kind'),
                    setup_state=report.trend['setup_state'], exit_method=config.strategy.exit_method,
@@ -559,6 +573,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--news', action='store_true', help='仅附新闻日期、来源和标题，不调用模型')
     parser.add_argument('--news-lookback-days', type=int, default=7)
     parser.add_argument('--news-max-items', type=int, default=12)
+    parser.add_argument('--longterm', action='store_true',
+                        help='附加只读长期基本面观察（已实现年报与第三方估值字段），不改变交易计划')
     removed = {'--llm', '--llm-base-url', '--llm-model', '--news-model'}
     if any(arg.split('=')[0] in removed for arg in sys.argv[1:]):
         parser.error('LLM与新闻模型选项已移除；--news 现在只提供事实附录')
@@ -574,7 +590,8 @@ def main() -> int:
         text, reports = run_analysis([(t, t) for t in args.tickers], Path(args.journal_path),
                                      config=config, audit_path=Path(args.audit_path) if args.audit_path else None,
                                      account_state=state, contexts=contexts, news=args.news,
-                                     news_lookback_days=args.news_lookback_days, news_max_items=args.news_max_items)
+                                     news_lookback_days=args.news_lookback_days, news_max_items=args.news_max_items,
+                                     longterm=args.longterm)
         path = Path(args.report_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')

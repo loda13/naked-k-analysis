@@ -14,6 +14,7 @@ On 2026-12-05 the user approved `bige-dual-ma-v2`: the daily compression thresho
 - `naked_k_observations.py`: broad indicators, causal text-only pattern observations and bullish/bearish/conflicting evidence. Definitions and thresholds: `docs/technical-observations.md`.
 - `naked_k_zones.py`: confirmed structural support/resistance and explicit-anchor HLC3-volume VWAP approximation.
 - `naked_k_verification.py`: read-only multi-timeframe MA comparison, candidate rising-leg retracement and data/anchor checks. Report it after the main plan; it never changes actions, stops, targets or budgets.
+- `naked_k_longterm.py`: opt-in (`--longterm`) read-only long-term fundamental observations; definitions and thresholds in `docs/long-term-observations.md`.
 - `naked_k_planner.py`: conditional plans, existing-position handling and proposed portfolio budgets.
 - `naked_k_risk.py`, `naked_k_portfolio.py`, `naked_k_config.py`: validated risk and optional read-only account state.
 - `naked_k_analysis.py`: CLI, market data checks, factual news appendix, Markdown/JSON/journal/audit.

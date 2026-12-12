@@ -2,14 +2,15 @@
 
 > **免责声明：本项目及其生成的报告仅供学习、研究与技术交流，不是投资建议，不构成任何买卖建议或收益承诺。投资决策请独立判断，风险自行承担。**
 
-输入标的代码，生成中文文字报告。交易计划基于 **MA/EMA 20、60、120 六均线**：密集区突破与首次回踩 MA20 两种入场，止损对应原开仓依据，退出方式预先选定。辅助层提供十项交易理念核对、多周期验证、黄金分割、支撑压力、33 项技术指标和离线回测，均不改变交易计划。
+输入标的代码，生成中文文字报告。交易计划基于 **MA/EMA 20、60、120 六均线**：密集区突破与首次回踩 MA20 两种入场，止损对应原开仓依据，退出方式预先选定。辅助层提供十项交易理念核对、多周期验证、黄金分割、支撑压力、33 项技术指标、长期基本面观察和离线回测，均不改变交易计划。
 
-当前版本 **v6.0.0**，规则 `bige-dual-ma-v2`，经济有效性 **UNVALIDATED**。
+当前版本 **v6.1.0**，规则 `bige-dual-ma-v2`，经济有效性 **UNVALIDATED**。
 
 ```bash
 python naked_k_analysis.py 0700.HK
 python naked_k_analysis.py 0700.HK TSLA --news --json
 python naked_k_analysis.py 0700.HK --account-path account.json
+python naked_k_analysis.py 0700.HK --longterm
 python -m unittest discover -v
 ```
 
@@ -36,8 +37,9 @@ python -m unittest discover -v
 | 黄金分割点判断 | 日线/周线最近涨跌阶段的 0.618 在哪里？ |
 | 数据与账户边界 | 哪些K线已收盘？复权能否比较？真实持仓和风险是否已知？ |
 | 观察附录 | 33 项指标与文字形态提供哪些补充线索？ |
+| 长期基本面观察（`--longterm`） | 年报实际增速、现金流质量、资本回报与估值字段是什么？年报与 TTM 是否背离？ |
 
-只读层不改变交易动作、止损、目标或仓位：只有日线阈值能产生交易，多周期密集读数仅描述带宽与形态进度；指标与形态只是观察线索；新闻只保留来源、日期和标题，采集失败不影响技术报告。
+只读层不改变交易动作、止损、目标或仓位：只有日线阈值能产生交易，多周期密集读数仅描述带宽与形态进度；指标与形态只是观察线索；长期基本面只陈述已实现财务数据与第三方估值字段；新闻只保留来源、日期和标题，采集失败不影响技术报告。
 
 ## 数据与配置
 
@@ -63,10 +65,12 @@ python naked_k_backtest.py 0700.HK --csv daily.csv \
 
 ## 文档
 
+- [v6.1.0 发布说明](docs/releases/v6.1.0.md)
 - [v6.0.0 发布说明](docs/releases/v6.0.0.md)
 - [双均线规则](docs/dual-ma-system.md)
 - [十项判断口径与数据示例](docs/market-principles.md)
 - [技术观察定义](docs/technical-observations.md)
+- [长期基本面观察定义](docs/long-term-observations.md)
 - [变更记录](CHANGELOG.md)
 
 Python 3.14 验证，依赖见 `requirements.txt`。

@@ -43,6 +43,7 @@ class InstrumentReport:
     observations: dict[str, Any] = field(default_factory=dict)
     verification: dict[str, Any] = field(default_factory=dict)
     principles: dict[str, Any] = field(default_factory=dict)
+    longterm: dict[str, Any] = field(default_factory=dict)
 
 
 def _flat_risk(reason: str) -> dict[str, Any]:
