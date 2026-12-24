@@ -5,7 +5,6 @@ import argparse
 import json
 import math
 from dataclasses import asdict
-from functools import partial
 from pathlib import Path
 from statistics import stdev
 from typing import Any, Callable
@@ -14,7 +13,8 @@ import pandas as pd
 
 from naked_k_config import TradingConfig, load_trading_config
 from naked_k_risk import build_risk_plan
-from naked_k_trend import MIN_HISTORY, RULE_VERSION, analyze_trend, evaluate_entry, indicator_frame, protective_stop
+from naked_k_trend import (MIN_HISTORY, RULE_VERSION, analyze_trend, evaluate_entry, indicator_frame,
+                           iter_trend_signals, protective_stop)
 from naked_k_zones import validate_ohlcv
 
 
@@ -103,10 +103,12 @@ def _allocation_cap(config: TradingConfig) -> float:
 
 
 def _comparison(frame: pd.DataFrame, start_pos: int, commission: float, slip: float,
-                config: TradingConfig, ema: bool, initial_equity: float) -> dict[str, Any]:
+                config: TradingConfig, ema: bool, initial_equity: float,
+                indicators: pd.DataFrame | None = None) -> dict[str, Any]:
     cap = _allocation_cap(config) / 100
     cash, units, values = initial_equity, 0.0, [initial_equity]
-    indicators = indicator_frame(frame) if ema else None
+    if ema and indicators is None:
+        indicators = indicator_frame(frame)
     if ema and (start_pos >= len(indicators) or pd.isna(indicators.iloc[start_pos][["ema50", "ema200"]]).any()):
         return {"name": "ema50_200_long_cash", "status": "not_computable", "allocation_pct": cap * 100,
                 "period_start": _date(frame.index[start_pos + 1]) if start_pos + 1 < len(frame) else None,
@@ -177,7 +179,6 @@ def run_event_backtest(name: str, ticker: str, daily: pd.DataFrame, *, commissio
     if type(min_history) is not int or min_history < 2 or isinstance(initial_equity, bool) or not isinstance(initial_equity, (int, float)) or initial_equity <= 0 or not math.isfinite(initial_equity):
         raise ValueError("min_history must be at least 2 and initial_equity must be finite and positive")
     frame, config = _clean(daily), config or TradingConfig()
-    builder = signal_builder or partial(analyze_trend, config=config.strategy, ticker=ticker.strip().upper())
     if signal_builder is None and min_history < MIN_HISTORY:
         raise ValueError(f"the production trend strategy requires min_history >= {MIN_HISTORY}")
     evaluation_start = _date(frame.index[min_history]) if len(frame) > min_history else None
@@ -195,7 +196,13 @@ def run_event_backtest(name: str, ticker: str, daily: pd.DataFrame, *, commissio
     first = min_history - 1
     curve.append({"date": _date(frame.index[first]), "equity": initial_equity, "daily_return": None,
                   "gross_exposure_pct": 0.0})
-    signal = builder(frame.iloc[:first + 1].copy())
+    if signal_builder is None:
+        indicators = indicator_frame(frame)
+        signals = iter_trend_signals(indicators, config.strategy, ticker=ticker.strip().upper(), min_history=min_history)
+    else:
+        indicators = None
+        signals = (signal_builder(frame.iloc[:size].copy()) for size in range(min_history, len(frame) + 1))
+    signal = next(signals)
     if signal.get("history_mode"):
         mode_transitions.append({key: signal.get(key) for key in
             ("daily_rows", "history_mode", "direction_basis", "rule_version")})
@@ -264,7 +271,7 @@ def run_event_backtest(name: str, ticker: str, daily: pd.DataFrame, *, commissio
         curve.append({"date": _date(day), "equity": equity, "daily_return": equity / previous - 1,
                       "gross_exposure_pct": exposure})
         peak = max(peak, equity)
-        signal = builder(frame.iloc[:i + 1].copy())
+        signal = next(signals)
         if signal.get("history_mode") and (not mode_transitions or signal.get("history_mode") != mode_transitions[-1]["history_mode"]):
             mode_transitions.append({key: signal.get(key) for key in
                 ("daily_rows", "history_mode", "direction_basis", "rule_version")})
@@ -280,7 +287,7 @@ def run_event_backtest(name: str, ticker: str, daily: pd.DataFrame, *, commissio
 
     equity_values = [point["equity"] for point in curve]
     comparisons = {"buy_hold": _comparison(frame, first, commission, slip, config, False, initial_equity),
-                   "ema50_200": _comparison(frame, first, commission, slip, config, True, initial_equity)}
+                   "ema50_200": _comparison(frame, first, commission, slip, config, True, initial_equity, indicators)}
     public_position = None if not position else {k: position[k] for k in ("entry_date", "entry_price", "units", "stop", "initial_dollar_risk", 'target', 'entry_setup')}
     return {"name": name, "ticker": ticker, "status": "completed", "trades": trades, "open_position": public_position,
             "equity_curve": curve, "metrics": calculate_performance_metrics(trades, equity_values), "comparisons": comparisons,
@@ -356,12 +363,12 @@ def run_walk_forward_event_backtest(name: str, ticker: str, daily: pd.DataFrame,
 
 
 def _read_csv(path: str) -> pd.DataFrame:
-    data = pd.read_csv(path, parse_dates=["Date"]).set_index("Date")
+    data = pd.read_csv(path, parse_dates=["Date"], float_precision="round_trip").set_index("Date")
     return _clean(data)
 
 
 def _read_benchmark(path: str) -> pd.Series:
-    data = pd.read_csv(path, parse_dates=["Date"])
+    data = pd.read_csv(path, parse_dates=["Date"], float_precision="round_trip")
     if "Close" not in data or data.Date.isna().any() or data.Date.duplicated().any():
         raise ValueError("benchmark CSV requires unique Date and Close columns")
     values = pd.to_numeric(data.Close, errors="raise")

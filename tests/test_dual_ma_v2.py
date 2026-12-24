@@ -128,6 +128,14 @@ class CompressionReadoutTests(unittest.TestCase):
         self.assertEqual(readout['historical_cluster_count'], 0)
         self.assertIsNone(readout['ma_width_pct'])
 
+    def test_dense_run_starts_with_the_first_complete_six_line_bar(self):
+        data = candles([100.] * 122 + [250.])
+        for size, expected in [(119, 0), (120, 1), (121, 2), (122, 3), (123, 0)]:
+            with self.subTest(size=size):
+                readout = trend.compression_readout(data.iloc[:size])
+                self.assertEqual(readout['dense_run_bars'], expected)
+        self.assertEqual(trend.compression_readout(data.iloc[:120], timeframe='weekly')['dense_run_bars'], 1)
+
     def test_readout_reports_cluster_and_pattern_progress(self):
         readout = trend.compression_readout(breakout_frame())
         self.assertEqual(readout['status'], 'ready')

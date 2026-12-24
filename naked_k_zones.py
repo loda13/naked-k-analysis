@@ -31,17 +31,23 @@ def validate_ohlcv(frame: pd.DataFrame) -> pd.DataFrame:
 def _swings(clean: pd.DataFrame, window: int) -> list[dict[str, Any]]:
     if window < 1:
         raise ValueError("swing_window must be positive")
+    if len(clean) < 2 * window + 1:
+        return []
+    # Compare with the two complete windows excluding the pivot itself.
+    highs = clean.High.rolling(window).max()
+    lows = clean.Low.rolling(window).min()
+    is_high = ((clean.High > highs.shift(1)) & (clean.High > highs.shift(-window))).to_numpy()
+    is_low = ((clean.Low < lows.shift(1)) & (clean.Low < lows.shift(-window))).to_numpy()
     points = []
-    for position in range(window, len(clean) - window):
+    for position in np.flatnonzero(is_high | is_low):
         row = clean.iloc[position]
-        neighbors = clean.iloc[position - window:position + window + 1].drop(clean.index[position])
         common = {"confirmed_at": _date(clean.index[position + window]),
                   "swing_date": _date(clean.index[position]), "source": "structural_swing", "_position": position}
-        if row.High > neighbors.High.max():
+        if is_high[position]:
             lower, upper = max(row.Open, row.Close), row.High
             points.append({"kind": "resistance", "zone_type": "supply", "lower": float(lower), "upper": float(upper),
                            "midpoint": float((lower + upper) / 2), **common})
-        if row.Low < neighbors.Low.min():
+        if is_low[position]:
             lower, upper = row.Low, min(row.Open, row.Close)
             points.append({"kind": "support", "zone_type": "demand", "lower": float(lower), "upper": float(upper),
                            "midpoint": float((lower + upper) / 2), **common})

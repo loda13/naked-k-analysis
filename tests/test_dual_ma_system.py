@@ -146,6 +146,20 @@ class DualMATests(unittest.TestCase):
         prefix = trend.analyze_trend(frame.iloc[:125], settings, ticker='X')
         self.assertIsNone(prefix['target_price'])
 
+    def test_replay_keeps_each_days_cluster_history_and_visible_anchors(self):
+        frame = candles([120.] * 125 + [90.] * 160 + [121., 121.])
+        anchors = {'X': {'high_date': str(frame.index[124].date()), 'low_date': str(frame.index[125].date())}}
+        settings = config.DualMAConfig(exit_method='fibonacci', fibonacci_anchors=anchors, fibonacci_ratio=4.236)
+        signals = list(trend.iter_trend_signals(trend.indicator_frame(frame), settings, ticker='X', min_history=122))
+        self.assertEqual(len(signals), len(frame) - 121)
+        self.assertEqual(signals[3]['fibonacci']['status'], 'anchors_outside_available_history')
+        self.assertTrue(signals[-1]['entry_candidate'])
+        for size in (122, 125, 126, 127, 285, 286, 287):
+            with self.subTest(size=size):
+                expected = trend.analyze_trend(frame.iloc[:size], settings, ticker='X')
+                expected.pop('zones')
+                self.assertEqual(signals[size - 122], expected)
+
     def test_appending_future_changes_neither_signal_nor_indicator_prefix(self):
         frame = breakout_frame()
         longer = pd.concat([frame, candles([500.]).set_axis([frame.index[-1] + pd.offsets.BDay()])])

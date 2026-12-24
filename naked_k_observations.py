@@ -18,18 +18,19 @@ PATTERN_MAX_AGE = 20
 
 
 def _sar(frame: pd.DataFrame) -> pd.Series:
-    result = pd.Series(np.nan, index=frame.index)
+    result = np.full(len(frame), np.nan)
     if len(frame) < 2:
-        return result
+        return pd.Series(result, index=frame.index)
+    highs, lows = frame.High.to_numpy(), frame.Low.to_numpy()
     rising = frame.Close.iloc[1] >= frame.Close.iloc[0]
-    value = frame.Low.iloc[0] if rising else frame.High.iloc[0]
-    extreme = frame.High.iloc[:2].max() if rising else frame.Low.iloc[:2].min()
+    value = lows[0] if rising else highs[0]
+    extreme = highs[:2].max() if rising else lows[:2].min()
     acceleration = .02
-    result.iloc[1] = value
+    result[1] = value
     for i in range(2, len(frame)):
-        high, low = frame.High.iloc[i], frame.Low.iloc[i]
+        high, low = highs[i], lows[i]
         projected = value + acceleration * (extreme - value)
-        projected = min(projected, frame.Low.iloc[i - 2:i].min()) if rising else max(projected, frame.High.iloc[i - 2:i].max())
+        projected = min(projected, lows[i - 2], lows[i - 1]) if rising else max(projected, highs[i - 2], highs[i - 1])
         if (rising and low < projected) or (not rising and high > projected):
             value, rising = extreme, not rising
             extreme, acceleration = (high if rising else low), .02
@@ -37,8 +38,8 @@ def _sar(frame: pd.DataFrame) -> pd.Series:
             value = projected
             if (rising and high > extreme) or (not rising and low < extreme):
                 extreme, acceleration = (high if rising else low), min(.2, acceleration + .02)
-        result.iloc[i] = value
-    return result
+        result[i] = value
+    return pd.Series(result, index=frame.index)
 
 
 def observation_frame(frame: pd.DataFrame) -> pd.DataFrame:

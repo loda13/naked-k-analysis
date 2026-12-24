@@ -68,7 +68,9 @@ CLI现在默认生成 `dual-ma-verification-v1`，放在交易计划之后：
 
 `已收盘日K → 六均线 → 密集/发散 → 两种形态 → 对应止损与预定目标 → 实际开盘校验 → 账户和组合风险上限`
 
-`naked_k_trend.analyze_trend` 是计划与回测的共同信号入口；`evaluate_entry` 负责下一有效交易日开盘价格检查；`protective_stop` 负责原有持仓的止损类型。周线、EMA50/200、ADX、ATR、Donchian、成交量、结构拐点、33项观察及新闻均不影响此链的候选信号。
+交易计划的 `analyze_trend` 与回测的 `iter_trend_signals` 共用 `_setup_states` 和 `_trend_signal`。回测在每个独立窗口内计算一次因果指标，按时间顺序推进形态。每个交易日只使用截至当日收盘的数据，包括已出现的锚点和历史密集区。报告另行计算结构支撑压力区。
+
+`evaluate_entry` 负责下一有效交易日开盘价格检查，`protective_stop` 负责原有持仓的止损类型。周线、EMA50/200、ADX、ATR、Donchian、成交量、结构拐点、33项观察及新闻均不影响此链的候选信号。
 
 ### 六线与样本
 
@@ -125,7 +127,7 @@ v1 的日线阈值 1% 在真实数据上从未触发：`reports/` 下 81 次运�
 
 - 复用生产 `_setups` 引擎，对每个 (ticker, 阈值) 做一次完整回放，不做前缀重跑。
 - 网格 1.00%–20.00%，步长 0.25%。每个阈值输出每标的每季密集段数的中位/p10/p90、落在锚内的标的-季度占比，以及 `cluster_breakout` / `first_pullback_20` 事件计数。
-- 预热期（120根）所在的季度不计入分母，因为预热期不可能登记密集段。
+- 从第120根完整K线开始统计季度。仅包含前119根预热K线的季度不计入分母。
 - **选值规则只看频率，绝不看收益**：取满足「中位每标的每季密集段数 ∈ [1,6] 且 ≥60% 标的-季度在带内」的最小阈值，四舍五入到 0.5。锚来自第三方逐帧审计测得的作者隐含机会频率。
 - 锚未达到时回退到「锚覆盖率最高的一档（同覆盖率取较小阈值）」，并在结果与报告中标记 `anchor_not_met_max_coverage_fallback`，不把回退值表述成达标。
 
@@ -149,9 +151,10 @@ v1 的日线阈值 1% 在真实数据上从未触发：`reports/` 下 81 次运�
 
 ### 多周期只读密集读数
 
-`verification.timeframes[*].compression` 由 `naked_k_trend.compression_readout()` 生成，字段为 `status` / `reason` / `timeframe` / `threshold_pct` / `ma_width_pct` / `verdict` / `dense_run_bars` / `pattern_state` / `cluster` / `historical_cluster_count` / `scope`。
+`verification.timeframes[*].compression` 与 `naked_k_trend.compression_readout()` 共用 `compression_from_indicators`，字段为 `status` / `reason` / `timeframe` / `threshold_pct` / `ma_width_pct` / `verdict` / `dense_run_bars` / `pattern_state` / `cluster` / `historical_cluster_count` / `scope`。
 
-- 内部用 `dataclasses.replace(config, cluster_width_pct=compression_threshold(config, timeframe))` 复用 `_setups`，**只复制** `setup_state`、`cluster` 和历史密集段计数，绝不复制 `setup`、止损、目标或候选。
+- 内部用 `dataclasses.replace(config, cluster_width_pct=compression_threshold(config, timeframe))` 复用 `_setups`，只读取形态状态、当前密集区、历史密集段计数和连续密集根数。
+- `dense_run_bars` 从第120根完整K线起才能计数，带宽超过阈值时归零。例如连续122根同价K线的连续密集根数为3。
 - 返回体递归扫描不得含 `setup` / `entry_candidate` / `stop_loss` / `entry_floor` / `target_price` / `max_entry` / `reward_to_risk` / `risk_plan` / `exit_plan`；`scope` 恒为 `observation_only_no_signal_or_budget_effect`。
 - 报告在交叉验证块内新增「周期 | 六线带宽 | 阈值 | 压缩判定 | 形态进度」表。
 - **只有日线阈值能产生交易**；`readout_width_pct` 覆盖 `weekly` / `four_hour` / `hourly`，仅用于读数。

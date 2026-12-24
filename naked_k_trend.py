@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections.abc import Iterator
 from dataclasses import asdict, replace
 from typing import Any
 import numpy as np
@@ -97,16 +99,15 @@ def _ordered(bands: list[tuple[float, float]], side: str) -> bool:
     return bands[0][1] < bands[1][0] and bands[1][1] < bands[2][0]
 
 
-def _setups(data: pd.DataFrame, config: DualMAConfig, sink: list | None = None) -> dict[str, Any]:
-    """Replay closed bars, freezing the cluster before its first breakout bar."""
-    cluster, pending, confirmed, event = None, None, None, None
+def _setup_states(data: pd.DataFrame, config: DualMAConfig) -> Iterator[dict[str, Any]]:
+    """Yield each closed bar's state once all six averages are available."""
+    cluster, pending, confirmed = None, None, None
     history, run, episode, registered = [], 0, None, None
     detached = consumed = False
     state = 'waiting_cluster'
-    for i, row in enumerate(data.itertuples()):
+    first = MIN_HISTORY - 1
+    for i, row in enumerate(data.iloc[first:].itertuples(), first):
         event = None
-        if i + 1 < MIN_HISTORY:
-            continue
         bands = _bands(row)
         ma20 = row.ma20
         lower, upper = min(x[0] for x in bands), max(x[1] for x in bands)
@@ -119,21 +120,18 @@ def _setups(data: pd.DataFrame, config: DualMAConfig, sink: list | None = None) 
             run = 0
         if run >= config.cluster_min_bars and episode != registered:
             if cluster:
-                history.append(dict(cluster))
+                # Replace rather than mutate objects held by earlier signals.
+                history = [*history, cluster]
             registered = episode
+            last_index = i
             cluster = {'start': pd.Timestamp(data.index[episode]).isoformat(),
-                       'end': pd.Timestamp(row.Index).isoformat(), 'lower': lower, 'upper': upper,
-                       'last_index': i}
+                       'end': pd.Timestamp(row.Index).isoformat(), 'lower': lower, 'upper': upper}
             pending = confirmed = None
             detached = consumed = False
             state = 'cluster_ready'
-            continue
-        if cluster is None:
-            continue
-        if confirmed is None:
-            if i - cluster['last_index'] > config.setup_max_bars:
-                state = 'expired'
-                continue
+        elif cluster is not None and confirmed is None and i - last_index > config.setup_max_bars:
+            state = 'expired'
+        elif cluster is not None and confirmed is None:
             side = 'long' if row.Close > cluster['upper'] else 'short' if row.Close < cluster['lower'] else None
             if side:
                 count = pending['count'] + 1 if pending and pending['side'] == side else 1
@@ -148,8 +146,9 @@ def _setups(data: pd.DataFrame, config: DualMAConfig, sink: list | None = None) 
                 pending = None
                 state = 'cluster_ready'
                 if dense:
-                    cluster.update(lower=lower, upper=upper, end=pd.Timestamp(row.Index).isoformat(), last_index=i)
-        else:
+                    last_index = i
+                    cluster = {**cluster, 'lower': lower, 'upper': upper, 'end': pd.Timestamp(row.Index).isoformat()}
+        elif confirmed is not None:
             side = confirmed['side']
             invalid = row.Close < cluster['lower'] if side == 'long' else row.Close > cluster['upper']
             if invalid:
@@ -176,21 +175,32 @@ def _setups(data: pd.DataFrame, config: DualMAConfig, sink: list | None = None) 
             event.update(confirmed_at=pd.Timestamp(row.Index).isoformat(), stop_loss=stop,
                          entry_floor=band[1] if event['side'] == 'long' else None,
                          cluster_start=cluster['start'])
-            if sink is not None:
-                sink.append(dict(event))
-    clean = lambda x: {k: v for k, v in x.items() if k != 'last_index'}
-    return {'setup': event, 'setup_state': state, 'cluster': clean(cluster) if cluster else None,
-            'historical_clusters': [clean(x) for x in history]}
+        yield {'setup': event, 'setup_state': state, 'cluster': cluster,
+               'historical_clusters': history, 'dense_run_bars': run}
+
+
+def _setups(data: pd.DataFrame, config: DualMAConfig, sink: list | None = None) -> dict[str, Any]:
+    context = {'setup': None, 'setup_state': 'waiting_cluster', 'cluster': None,
+               'historical_clusters': [], 'dense_run_bars': 0}
+    for context in _setup_states(data, config):
+        if sink is not None and context['setup']:
+            sink.append(dict(context['setup']))
+    return context
 
 
 def _fibonacci(data: pd.DataFrame, config: DualMAConfig, ticker: str | None) -> dict[str, Any]:
     anchor = config.fibonacci_anchors.get(ticker or '')
     if not anchor:
         return {'status': 'missing_explicit_anchors', 'levels': {}}
-    dates = list(data.index.strftime('%Y-%m-%d'))
-    if anchor['high_date'] not in dates or anchor['low_date'] not in dates:
+
+    def locate(day: str) -> int | None:
+        # Search only the visible, sorted index and retain the first bar of the local date.
+        i = bisect_left(data.index, day, key=lambda stamp: stamp.date().isoformat())
+        return i if i < len(data) and data.index[i].date().isoformat() == day else None
+
+    high_i, low_i = locate(anchor['high_date']), locate(anchor['low_date'])
+    if high_i is None or low_i is None:
         return {'status': 'anchors_outside_available_history', 'levels': {}}
-    high_i, low_i = dates.index(anchor['high_date']), dates.index(anchor['low_date'])
     high, low = float(data.High.iloc[high_i]), float(data.Low.iloc[low_i])
     if high <= low or high < data.High.iloc[:high_i + 1].max():
         return {'status': 'invalid_anchor_prices', 'levels': {}}
@@ -205,6 +215,21 @@ def analyze_trend(frame: pd.DataFrame, config: DualMAConfig | None = None, *, ti
     data = indicator_frame(frame)
     if data.empty:
         raise ValueError('OHLCV must contain at least one row')
+    signal = _trend_signal(data, config, ticker, _setups(data, config))
+    signal['zones'] = detect_price_zones(frame, close=signal['close'])
+    return signal
+
+
+def iter_trend_signals(indicators: pd.DataFrame, config: DualMAConfig, *, ticker: str,
+                       min_history: int = MIN_HISTORY) -> Iterator[dict[str, Any]]:
+    """Replay causal indicators, passing only the visible prefix to each decision."""
+    for size, context in enumerate(_setup_states(indicators, config), MIN_HISTORY):
+        if size >= min_history:
+            yield _trend_signal(indicators.iloc[:size], config, ticker, context)
+
+
+def _trend_signal(data: pd.DataFrame, config: DualMAConfig, ticker: str | None,
+                  context: dict[str, Any]) -> dict[str, Any]:
     row, ready = data.iloc[-1], len(data) >= MIN_HISTORY
     close, adx = _number(row.Close), _number(row.adx)
     bands = _bands(row)
@@ -213,17 +238,16 @@ def analyze_trend(frame: pd.DataFrame, config: DualMAConfig | None = None, *, ti
     direction = ('up' if close > upper else 'down' if close < lower else 'transition') if ready else 'unknown'
     ma_state = ('compression' if width <= config.cluster_width_pct else
                 'expanding_up' if _ordered(bands, 'long') else 'expanding_down' if _ordered(bands, 'short') else 'mixed') if ready else 'insufficient'
-    context = _setups(data, config)
     setup = context['setup']
     stop = setup['stop_loss'] if setup and setup['side'] == 'long' else None
     risk = close - stop if stop is not None and 0 < stop < close else None
-    target_clusters = sorted((c for c in context['historical_clusters'] if c['lower'] > close), key=lambda c: c['lower'])
+    resistance = min((c['lower'] for c in context['historical_clusters'] if c['lower'] > close), default=None)
     fibonacci = _fibonacci(data, config, ticker)
     target = None
     if config.exit_method == 'fixed_r' and risk is not None:
         target = close + risk * config.take_profit_r
-    elif config.exit_method == 'previous_cluster' and target_clusters:
-        target = target_clusters[0]['lower']
+    elif config.exit_method == 'previous_cluster':
+        target = resistance
     elif config.exit_method == 'fibonacci' and fibonacci['status'] == 'ready':
         target = fibonacci['levels'][str(config.fibonacci_ratio)]
     rr = (target - close) / risk if risk is not None and target is not None else None
@@ -238,7 +262,6 @@ def analyze_trend(frame: pd.DataFrame, config: DualMAConfig | None = None, *, ti
         reasons.append('target_unavailable')
     elif setup and setup['side'] == 'long' and (rr is None or rr + 1e-9 < config.min_reward_risk):
         reasons.append('insufficient_reward_risk')
-    zones = detect_price_zones(frame, close=close)
     keys = [f'{kind}{p}' for p in MA_PERIODS for kind in ('ma', 'ema')]
     keys += ['ema50', 'ema200', 'atr', 'atr_pct', 'adx', 'channel_high', 'channel_low', 'relative_volume', 'ema50_slope']
     return {'status': 'ready' if ready else 'insufficient_history', 'direction': direction,
@@ -247,11 +270,12 @@ def analyze_trend(frame: pd.DataFrame, config: DualMAConfig | None = None, *, ti
             'direction_basis': 'ma_ema_20_60_120' if ready else 'unavailable',
             'as_of': pd.Timestamp(data.index[-1]).isoformat(), 'close': close,
             'indicators': {key: _number(row[key]) for key in keys}, 'ma_state': ma_state, 'ma_width_pct': width,
-            **context, 'zones': zones, 'breakout': bool(setup and setup['kind'] == 'cluster_breakout'),
+            'setup': setup, 'setup_state': context['setup_state'], 'cluster': context['cluster'],
+            'historical_clusters': context['historical_clusters'], 'breakout': bool(setup and setup['kind'] == 'cluster_breakout'),
             'entry_candidate': candidate, 'exit_signal': False,
             'entry_reference': close, 'entry_floor': setup['entry_floor'] if setup else None,
             'stop_loss': stop, 'max_entry': close + config.max_entry_gap_r * risk if risk is not None else None,
-            'resistance': target_clusters[0]['lower'] if target_clusters else None,
+            'resistance': resistance,
             'target_price': target, 'reward_to_risk': rr, 'fibonacci': fibonacci,
             'exit_plan': {'method': config.exit_method, 'target_r': config.take_profit_r,
                           'target_price': target, 'min_reward_risk': config.min_reward_risk},
@@ -299,27 +323,20 @@ def protective_stop(signal: dict[str, Any], entry_setup: str | None, previous_st
     return max(previous_stop, ind['ma20'] * (1 - buffer))
 
 
-def _dense_run(data: pd.DataFrame, width_pct: float) -> int:
-    run = 0
-    for row in reversed(list(data.itertuples())):
-        bands = _bands(row)
-        lower, upper = min(x[0] for x in bands), max(x[1] for x in bands)
-        if (upper / lower - 1) * 100 > width_pct:
-            break
-        run += 1
-    return run
-
-
 def compression_readout(frame: pd.DataFrame, config: DualMAConfig | None = None, *, timeframe: str = 'daily') -> dict[str, Any]:
     """Bandwidth, compression verdict and pattern progress for one timeframe; never an order."""
+    data = indicator_frame(frame) if frame is not None and not frame.empty else None
+    return compression_from_indicators(data, config, timeframe=timeframe)
+
+
+def compression_from_indicators(data: pd.DataFrame | None, config: DualMAConfig | None, *, timeframe: str) -> dict[str, Any]:
     settings = config or DualMAConfig()
     threshold = compression_threshold(settings, timeframe)
     base = {'timeframe': timeframe, 'threshold_pct': threshold, 'ma_width_pct': None, 'verdict': 'unavailable',
             'dense_run_bars': 0, 'pattern_state': None, 'cluster': None, 'historical_cluster_count': 0,
             'scope': READOUT_SCOPE}
-    if frame is None or frame.empty:
+    if data is None or data.empty:
         return {**base, 'status': 'unavailable', 'reason': '未取得该周期K线'}
-    data = indicator_frame(frame)
     if len(data) < MIN_HISTORY:
         return {**base, 'status': 'insufficient', 'verdict': 'insufficient',
                 'reason': f'不足{MIN_HISTORY}根完整K线（{len(data)}根），六线不可比较'}
@@ -330,5 +347,5 @@ def compression_readout(frame: pd.DataFrame, config: DualMAConfig | None = None,
     context = _setups(data, replace(settings, cluster_width_pct=threshold))
     return {**base, 'status': 'ready', 'reason': '', 'ma_width_pct': width,
             'verdict': 'compressed' if width <= threshold else 'not_compressed',
-            'dense_run_bars': _dense_run(data, threshold), 'pattern_state': context['setup_state'],
+            'dense_run_bars': context['dense_run_bars'], 'pattern_state': context['setup_state'],
             'cluster': context['cluster'], 'historical_cluster_count': len(context['historical_clusters'])}

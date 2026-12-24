@@ -15,6 +15,15 @@ def frame(highs, lows, closes=None, volumes=None):
 
 
 class PriceZoneTests(unittest.TestCase):
+    def test_strict_extremes_on_both_sides_and_same_bar_zone_order(self):
+        data = frame([10, 12, 12, 10, 14, 10, 11], [8, 7, 7, 8, 5, 8, 9])
+        zones = detect_price_zones(data, swing_window=2)["zones"]
+        self.assertEqual([(z["kind"], z["swing_date"], z["confirmed_at"]) for z in zones], [
+            ("resistance", "2026-01-05", "2026-01-07"),
+            ("support", "2026-01-05", "2026-01-07"),
+        ])
+        self.assertFalse(detect_price_zones(data.iloc[:-1], swing_window=2)["zones"])
+
     def test_only_confirmed_swings_become_zones(self):
         data = frame([10, 12, 11, 13, 12], [8, 9, 7, 10, 9])
         result = detect_price_zones(data, close=10.5, swing_window=1)

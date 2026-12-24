@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pandas as pd
 
 import naked_k_backtest as bt
+import naked_k_trend as trend
 
 
 def bars(opens, lows=None, closes=None):
@@ -36,6 +37,17 @@ def candidate(stop=90.0, maximum=101.5, action="小仓试错"):
 
 
 class BacktestTests(unittest.TestCase):
+    def test_production_replay_matches_prefixes_without_rebuilding_report_zones(self):
+        from tests.test_dual_ma_system import candles
+        frame = candles([100.] * 125 + [102., 102., 102., 104., 110., 90.])
+        costs = dict(commission_bps=10, slippage_bps=10)
+        expected = bt.run_event_backtest("x", "X", frame, signal_builder=trend.analyze_trend, **costs)
+        self.assertEqual(len(expected["trades"]), 1)
+        with patch.object(trend, "detect_price_zones", wraps=trend.detect_price_zones) as zones:
+            result = bt.run_event_backtest("x", "X", frame, **costs)
+        self.assertEqual(result, expected)
+        zones.assert_not_called()
+
     def test_default_warmup_uses_120_signals_and_executes_on_bar_121(self):
         builder = scripted({120: candidate(stop=100, maximum=130)})
         result = bt.run_event_backtest("x", "X", bars(range(1, 122)), commission_bps=0,
@@ -243,6 +255,14 @@ class BacktestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bt.run_walk_forward_event_backtest("x", "X", bars(range(300)), 205, 5,
                 commission_bps=float("nan"), slippage_bps=0)
+
+    def test_csv_round_trip_preserves_prices_for_strategy_and_benchmark(self):
+        frame = bars([101.22829500722513, 104.29023821316659]).rename_axis("Date")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "prices.csv"
+            frame.to_csv(path)
+            pd.testing.assert_frame_equal(bt._read_csv(path), frame, check_exact=True, check_freq=False)
+            self.assertEqual(bt._read_benchmark(path).tolist(), frame.Close.tolist())
 
     def test_cli_smoke_and_benchmark_validation(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -8,7 +8,7 @@ import pandas as pd
 
 from naked_k_config import DualMAConfig
 from naked_k_portfolio import classify_market, market_timezone_name
-from naked_k_trend import MIN_HISTORY, MA_PERIODS, compression_readout, indicator_frame
+from naked_k_trend import MIN_HISTORY, MA_PERIODS, compression_from_indicators, indicator_frame
 from naked_k_zones import detect_price_zones, validate_ohlcv
 from westock_wrapper import adjustments_comparable
 
@@ -57,9 +57,10 @@ def prepare_weekly(frame, ticker, now):
     periods = local.tz_localize(None).to_period('W-SUN' if market == 'crypto' else 'W-FRI')
     labels = periods.end_time.normalize()
     clock = _clock(ticker, now)
-    closes = [(_session(day.tz_localize(clock.tz), market)[1]) for day in labels]
-    data = data.loc[[end <= clock for end in closes]].copy()
-    data.index = labels[[end <= clock for end in closes]]
+    _, closes = _session(labels.tz_localize(clock.tz), market)
+    closed = closes <= clock
+    data = data.loc[closed].copy()
+    data.index = labels[closed]
     # Yahoo appends a daily quote to the weekly series; never sum it twice.
     duplicates = int(data.index.duplicated(keep='first').sum())
     data = data.loc[~data.index.duplicated(keep='first')].copy()
@@ -79,12 +80,12 @@ def prepare_intraday(frame, ticker, now):
         raise ValueError('该小时源的K线起止时间定义尚未核验')
     market, clock = classify_market(ticker), _clock(ticker, now)
     data.index = _local_index(data, ticker, hourly=True)
-    keep = []
-    for stamp, row in data.iterrows():
-        start, end = _session(stamp.normalize(), market)
-        flat_quote = row.Volume == 0 and row.Open == row.High == row.Low == row.Close
-        keep.append(start <= stamp < end and min(stamp + pd.Timedelta(hours=1), end) <= clock and not flat_quote)
-    data = data.loc[keep].copy()
+    start, end = _session(data.index.normalize(), market)
+    in_session = (start <= data.index) & (data.index < end)
+    # A short final bar closes at the session boundary.
+    closed = (data.index + pd.Timedelta(hours=1) <= clock) | (end <= clock)
+    flat_quote = (data.Volume == 0) & (data.High == data.Low)
+    data = data.loc[in_session & closed & ~flat_quote].copy()
     if data.empty:
         return _empty(data, '没有完整小时K线'), _empty(data, '没有完整小时K线可供聚合')
     if market == 'cn':
@@ -265,9 +266,9 @@ def recent_golden_section(frame, timeframe, reference_price=None):
 def _snapshot(frame, config, timeframe):
     if frame is None or frame.empty:
         return {'status': 'unavailable', 'reason': (frame.attrs.get('verification_reason') if frame is not None else None) or '未取得该周期数据',
-                'compression': compression_readout(frame, config, timeframe=timeframe)}
-    data = validate_ohlcv(frame)
-    row = indicator_frame(data).iloc[-1]
+                'compression': compression_from_indicators(None, config, timeframe=timeframe)}
+    data = indicator_frame(frame)
+    row = data.iloc[-1]
     bands = {}
     for period in MA_PERIODS:
         values = (row[f'ma{period}'], row[f'ema{period}'])
@@ -278,7 +279,7 @@ def _snapshot(frame, config, timeframe):
         values = list(bands.values())
         direction = 'up' if row.Close > max(b['upper'] for b in values) else 'down' if row.Close < min(b['lower'] for b in values) else 'transition'
         order = '多头排列' if all(values[i]['lower'] > values[i + 1]['upper'] for i in (0, 1)) else '空头排列' if all(values[i]['upper'] < values[i + 1]['lower'] for i in (0, 1)) else '交错'
-    points = detect_price_zones(data.tail(240))['zones']
+    points = detect_price_zones(frame.tail(240))['zones']
     low = next((p for p in reversed(points) if p['kind'] == 'support'), None)
     return {'status': data.attrs.get('verification_status', 'ready') if complete else 'insufficient',
             'reason': data.attrs.get('verification_reason', '') if complete else '不足120根完整K线，六线不可比较',
@@ -287,7 +288,7 @@ def _snapshot(frame, config, timeframe):
             'source': str(data.attrs.get('source', 'unknown')), 'adjustment': str(data.attrs.get('adjustment', 'unknown')),
             'incomplete_windows_removed': int(data.attrs.get('incomplete_windows_removed', 0)),
             'duplicate_week_rows_removed': int(data.attrs.get('duplicate_week_rows_removed', 0)),
-            'compression': compression_readout(frame, config, timeframe=timeframe)}
+            'compression': compression_from_indicators(data, config, timeframe=timeframe)}
 
 
 def build_verification(ticker, daily, weekly, hourly, trend, now, *, config: DualMAConfig | None = None):
