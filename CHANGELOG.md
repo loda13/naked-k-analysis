@@ -1,12 +1,14 @@
 # Changelog
 
+[All releases](https://github.com/loda13/naked-k-analysis/releases)
+
+## Unreleased
+
+- Speed up daily backtests and multi-timeframe reports. Count compression from the first complete six-average bar and preserve CSV price precision.
+
 ## v6.1.0 — 2026-12-12
 
-- Add `naked_k_longterm.py` (`long-term-observations-v1`): an opt-in, read-only long-term fundamental layer behind `--longterm`. It reports realized annual compound growth, cash-flow quality, capital returns, net cash and third-party valuation fields, and flags TTM-versus-annual free-cash-flow divergence.
-- Record the layer version and status in JSON, the append-only journal and the audit event. Report `not_applicable` for funds and ETFs without look-through, and `unavailable` when annual revenue data is missing or the provider fails; a failed fetch never removes the technical report and never leaks the provider error text.
-- Do not compute FCF yield across currencies, do not report a compound rate for non-positive endpoints, and drop non-finite provider values so every record stays JSON-finite.
-- Keep `bige-dual-ma-v2`, all thresholds, stops, targets and risk budgets unchanged: the new layer contains no action, stop, target, position or budget field and adds no score or ranking. `validation_status` remains `UNVALIDATED`.
-- Add `tests/test_naked_k_longterm.py` (13 offline tests) and `docs/long-term-observations.md`.
+- Add [optional company fundamentals](docs/releases/v6.1.0.md) with `--longterm`. Trade signals and risk budgets stay unchanged.
 
 ## v6.0.0 — 2026-12-05
 

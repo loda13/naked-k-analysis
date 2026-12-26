@@ -56,7 +56,4 @@ python -m unittest discover -v
 
 Current design and source rules: `docs/dual-ma-system.md`.
 
-Historical design: `docs/superpowers/specs/2026-09-06-technical-trend-streamline-design.md`.
-Short-history extension: `docs/superpowers/specs/2026-09-06-short-history-trend-design.md`.
-Implementation ledger: `docs/superpowers/plans/2026-09-06-technical-trend-streamline.md`.
-Earlier v1/v2 specs describe retired signal systems and are retained as history, not current product requirements.
+[Archived designs and implementation plans](https://github.com/loda13/naked-k-analysis/tree/c4b875e0207835a1eeb3fc5a0dad376ecf43e54c/docs/superpowers) describe retired systems and are preserved for historical reference.
